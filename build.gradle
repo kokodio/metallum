@@ -7,6 +7,10 @@ version = project.mod_version
 group = project.maven_group
 
 repositories {
+	exclusiveContent {
+		forRepository { mavenLocal() }
+		filter { includeGroup "io.github.kokodio" }
+	}
 	def localMetalJvmRepo = findProperty("metal_jvm_local_repo")
 	if (localMetalJvmRepo) {
 		maven { url = uri(localMetalJvmRepo) }
