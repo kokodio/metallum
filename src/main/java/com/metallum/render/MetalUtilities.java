@@ -425,11 +425,21 @@ final class MetalUtilities {
 
     @Nullable
     static MTLLibrary newLibrary(final MTLDevice device, final String source) {
+        MTLCompileOptions options = null;
         try (AutoreleasePool _ = AutoreleasePool.push()) {
-            return device.newLibraryWithSource(source, null);
+            MTLLanguageVersion languageVersion = MetalCapabilities.appleLanguageVersion();
+            if (languageVersion != null) {
+                options = MTLCompileOptions.alloc().init();
+                options.setLanguageVersion(languageVersion);
+            }
+            return device.newLibraryWithSource(source, options);
         } catch (NSErrorException exception) {
             Metallum.LOGGER.error("[metallum] Failed to compile MSL: {}", exception.getMessage());
             return null;
+        } finally {
+            if (options != null) {
+                options.release();
+            }
         }
     }
 
