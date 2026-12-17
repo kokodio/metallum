@@ -16,6 +16,7 @@ public class MinecraftRenderWrapperMixin {
             )
     )
     private boolean metallum$treatMetalLikeVulkan(final String backendName, final String expected) {
-        return backendName.equalsIgnoreCase(expected) || "Metal".equalsIgnoreCase(backendName);
+        if ("Metal".equalsIgnoreCase(backendName)) return "Vulkan".equalsIgnoreCase(expected);
+        return backendName.equalsIgnoreCase(expected);
     }
 }
