@@ -49,6 +49,15 @@ final class MetalCommandEncoder implements CommandEncoderBackend {
     private MTLCommandBuffer commandBuffer;
     @Nullable
     private MTLCommandEncoder currentEncoder;
+    // One encoder per texture write makes a large atlas stitch (e.g. 17k block sprites x 5 mip levels) open ~90k
+    // blit encoders in a single command buffer, and IOGPU aborts the process when it can no longer grow it.
+    // Consecutive texture writes share an encoder, and a command buffer that still collects too many blit
+    // encoders is committed early.
+    private static final int MAX_WRITES_PER_ENCODER = 4096;
+    private static final int MAX_BLIT_ENCODERS_PER_BUFFER = 1024;
+    private boolean textureWriteEncoderOpen;
+    private int textureWritesInEncoder;
+    private int blitEncodersInBuffer;
     @Nullable
     private MTLTexture[] renderColorAttachments;
     @Nullable
@@ -82,6 +91,15 @@ final class MetalCommandEncoder implements CommandEncoderBackend {
 
     MTLBlitCommandEncoder blitCommandEncoder() {
         endEncoder();
+        if (blitEncodersInBuffer >= MAX_BLIT_ENCODERS_PER_BUFFER && commandBuffer != null && currentRenderPass == null) {
+            // Never leaves the frame without a buffer: commandBuffer() below makes the next one, so submit() still
+            // has one to signal its slot with, and the queue runs it after this one.
+            commandBuffer.commit();
+            commandBuffer.release();
+            commandBuffer = null;
+            blitEncodersInBuffer = 0;
+        }
+        blitEncodersInBuffer++;
         MTLCommandBuffer buffer = commandBuffer();
         MTLBlitCommandEncoder encoder;
         try (AutoreleasePool _ = AutoreleasePool.push()) {
@@ -93,7 +111,21 @@ final class MetalCommandEncoder implements CommandEncoderBackend {
         return encoder;
     }
 
+    private MTLBlitCommandEncoder textureWriteEncoder() {
+        if (textureWriteEncoderOpen
+                && currentEncoder instanceof MTLBlitCommandEncoder open
+                && textureWritesInEncoder < MAX_WRITES_PER_ENCODER) {
+            textureWritesInEncoder++;
+            return open;
+        }
+        MTLBlitCommandEncoder encoder = blitCommandEncoder();
+        textureWriteEncoderOpen = true;
+        textureWritesInEncoder = 1;
+        return encoder;
+    }
+
     void endEncoder() {
+        textureWriteEncoderOpen = false;
         if (currentEncoder != null) {
             if (currentEncoder instanceof MTLRenderCommandEncoder renderEncoder) {
                 renderEncoder.updateFence(fence, MTLRenderStages.Vertex | MTLRenderStages.Fragment);
@@ -131,6 +163,7 @@ final class MetalCommandEncoder implements CommandEncoderBackend {
             toClose = inFlight[slot];
             inFlight[slot] = new InFlight(currentSubmitIndex, commandBuffer);
             commandBuffer = null;
+            blitEncodersInBuffer = 0;
         }
         currentSubmitIndex++;
 
@@ -488,7 +521,7 @@ final class MetalCommandEncoder implements CommandEncoderBackend {
         int bytesPerImage = rowBytes * height;
         GpuBufferSlice slice = transientMemory.uploadStaging(source.duplicate().limit(bytesPerImage), pixelSize, GpuBuffer.USAGE_COPY_SRC);
 
-        MTLBlitCommandEncoder blit = blitCommandEncoder();
+        MTLBlitCommandEncoder blit = textureWriteEncoder();
         blit.copyFromBuffer(
                 ((MetalGpuBuffer) slice.buffer()).metalBuffer(),
                 slice.offset(),
@@ -500,7 +533,6 @@ final class MetalCommandEncoder implements CommandEncoderBackend {
                 mipLevel,
                 new MTLOrigin(destX, destY, 0)
         );
-        endEncoder();
     }
 
     @Override
@@ -525,7 +557,7 @@ final class MetalCommandEncoder implements CommandEncoderBackend {
         long skipBytes = (sourceX + (long) sourceY * sourceWidth) * texelSize;
         long rowBytes = (long) sourceWidth * texelSize;
 
-        MTLBlitCommandEncoder blit = blitCommandEncoder();
+        MTLBlitCommandEncoder blit = textureWriteEncoder();
         blit.copyFromBuffer(
                 ((MetalGpuBuffer) source.buffer()).metalBuffer(),
                 source.offset() + skipBytes,
@@ -537,7 +569,6 @@ final class MetalCommandEncoder implements CommandEncoderBackend {
                 mipLevel,
                 new MTLOrigin(destinationX, destinationY, 0)
         );
-        endEncoder();
     }
 
     @Override
