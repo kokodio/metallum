@@ -20,23 +20,25 @@ import java.util.Map;
 import java.util.Optional;
 
 @Environment(EnvType.CLIENT)
-final class MetalCompiledRenderPipeline implements BackendRenderPipeline {
-    enum ResourceKind {
+public final class MetalCompiledRenderPipeline implements BackendRenderPipeline {
+    public enum ResourceKind {
         UNIFORM_BUFFER,
         SAMPLED_IMAGE,
         TEXEL_BUFFER
     }
 
-    static final int STAGE_VERTEX = 1;
-    static final int STAGE_FRAGMENT = 2;
+    // Internal step rate for constant vertex inputs.
+    public static final int CONSTANT_VERTEX_STEP_RATE = -1;
+    public static final int STAGE_VERTEX = 1;
+    public static final int STAGE_FRAGMENT = 2;
     static final int STAGE_ALL = STAGE_VERTEX | STAGE_FRAGMENT;
     static final int LAYOUT_DEPTH = 1 << ColorTargetState.MAX_COLOR_TARGETS;
 
-    record ResourceBinding(ResourceKind kind, String name, int bindingIndex, int metalIndex, int stageMask,
+    public record ResourceBinding(ResourceKind kind, String name, int bindingIndex, int metalIndex, int stageMask,
                            @Nullable GpuFormat texelBufferFormat) {
     }
 
-    record PushConstants(int metalIndex, int stageMask) {
+    public record PushConstants(int metalIndex, int stageMask) {
     }
 
     private final List<ResourceBinding> resources;
@@ -51,7 +53,7 @@ final class MetalCompiledRenderPipeline implements BackendRenderPipeline {
     private final float depthBiasConstant;
     private final MTLPrimitiveType topology;
     private final boolean triangleFan;
-    private final int vertexBufferCount;
+    private final List<BackendRenderPipeline.CreateInfo.VertexBuffer> vertexBuffers;
 
     private final MTLDepthStencilState depthStencilState;
     private final MetalDevice device;
@@ -67,6 +69,16 @@ final class MetalCompiledRenderPipeline implements BackendRenderPipeline {
             final BackendRenderPipeline.CreateInfo info,
             final MetalCrossShaderCompiler.Compiled compiled
     ) {
+        this(device, info, compiled, null, false);
+    }
+
+    public MetalCompiledRenderPipeline(MetalDevice device, BackendRenderPipeline.CreateInfo info,
+            MetalCrossShaderCompiler.Compiled compiled, @Nullable GpuFormat depthFormat) {
+        this(device, info, compiled, depthFormat, true);
+    }
+
+    private MetalCompiledRenderPipeline(MetalDevice device, BackendRenderPipeline.CreateInfo info,
+            MetalCrossShaderCompiler.Compiled compiled, @Nullable GpuFormat depthFormat, boolean explicitAttachmentFormats) {
         this.device = device;
         this.resources = compiled.resources();
         this.resourcesByName = resources.stream().collect(java.util.stream.Collectors.toUnmodifiableMap(ResourceBinding::name, binding -> binding));
@@ -88,11 +100,7 @@ final class MetalCompiledRenderPipeline implements BackendRenderPipeline {
         this.fillMode = info.polygonMode() == PolygonMode.WIREFRAME ? MTLTriangleFillMode.Lines : MTLTriangleFillMode.Fill;
         this.topology = MetalConversions.primitiveType(info.primitiveTopology());
         this.triangleFan = info.primitiveTopology() == PrimitiveTopology.TRIANGLE_FAN;
-        int bufferCount = 0;
-        for (BackendRenderPipeline.CreateInfo.VertexBuffer vertexBuffer : info.vertexBuffers()) {
-            bufferCount = Math.max(bufferCount, vertexBuffer.bufferSlot() + 1);
-        }
-        this.vertexBufferCount = bufferCount;
+        this.vertexBuffers = List.copyOf(info.vertexBuffers());
 
         MTLCompareFunction depthCompareOp;
         DepthStencilState depthStencilState = info.depthStencilState();
@@ -112,15 +120,15 @@ final class MetalCompiledRenderPipeline implements BackendRenderPipeline {
         MTLFunction fragmentFunction = device.getOrCompileFunction(compiled.fragmentSource(), compiled.fragmentEntryPoint(), info.name() + " (fragment)");
 
         List<ColorTargetState> colorTargets = info.colorTargetStates();
-        int layout = LAYOUT_DEPTH | 1;
-        for (int i = 1; i < colorTargets.size(); i++) {
+        int layout = explicitAttachmentFormats ? (depthFormat == null ? 0 : LAYOUT_DEPTH) : LAYOUT_DEPTH | 1;
+        for (int i = explicitAttachmentFormats ? 0 : 1; i < colorTargets.size(); i++) {
             if (colorTargets.get(i) != null) {
                 layout |= 1 << i;
             }
         }
         this.fullLayout = layout;
 
-        this.descriptor = vertexFunction == null || fragmentFunction == null ? null : buildDescriptor(device, info, vertexFunction, fragmentFunction, this.firstAvailableVertexBufferSlot);
+        this.descriptor = vertexFunction == null || fragmentFunction == null ? null : buildDescriptor(device, info, vertexFunction, fragmentFunction, this.firstAvailableVertexBufferSlot, depthFormat, explicitAttachmentFormats);
         if (this.descriptor != null && getNativePipeline(layout) == null) {
             Metallum.LOGGER.error("[metallum] Pipeline {} failed to build", info.name());
         }
@@ -131,7 +139,7 @@ final class MetalCompiledRenderPipeline implements BackendRenderPipeline {
             final BackendRenderPipeline.CreateInfo info,
             final MTLFunction vertexFunction,
             final MTLFunction fragmentFunction,
-            final int firstVertexBufferSlot
+            final int firstVertexBufferSlot, @Nullable GpuFormat depthFormat, boolean explicitAttachmentFormats
     ) {
         List<ColorTargetState> colorTargets = info.colorTargetStates();
         MTLVertexDescriptor vertexDescriptor = buildVertexDescriptor(info, firstVertexBufferSlot);
@@ -144,12 +152,12 @@ final class MetalCompiledRenderPipeline implements BackendRenderPipeline {
             pipelineDesc.setVertexFunction(vertexFunction);
             pipelineDesc.setFragmentFunction(fragmentFunction);
             pipelineDesc.setVertexDescriptor(vertexDescriptor);
-            pipelineDesc.setDepthAttachmentPixelFormat(MTLPixelFormat.Depth32Float);
+            pipelineDesc.setDepthAttachmentPixelFormat(explicitAttachmentFormats ? (depthFormat == null ? MTLPixelFormat.Invalid : MetalConversions.pixelFormat(depthFormat)) : MTLPixelFormat.Depth32Float);
             vertexDescriptor.release();
 
             for (int i = 0; i < Math.max(colorTargets.size(), 1); i++) {
                 ColorTargetState colorTarget = i < colorTargets.size() ? colorTargets.get(i) : null;
-                if (colorTarget == null && i > 0) {
+                if (colorTarget == null && (explicitAttachmentFormats || i > 0)) {
                     continue;
                 }
                 Optional<BlendFunction> blendFunction = colorTarget == null ? Optional.empty() : colorTarget.blendFunction();
@@ -194,7 +202,7 @@ final class MetalCompiledRenderPipeline implements BackendRenderPipeline {
         }
     }
 
-    boolean isValid() {
+    public boolean isValid() {
         return this.pipelinesByLayout.get(this.fullLayout) != null;
     }
 
@@ -264,8 +272,8 @@ final class MetalCompiledRenderPipeline implements BackendRenderPipeline {
         return this.triangleFan;
     }
 
-    int vertexBufferCount() {
-        return this.vertexBufferCount;
+    List<BackendRenderPipeline.CreateInfo.VertexBuffer> vertexBuffers() {
+        return this.vertexBuffers;
     }
 
     private static MTLVertexDescriptor buildVertexDescriptor(
@@ -280,8 +288,13 @@ final class MetalCompiledRenderPipeline implements BackendRenderPipeline {
                 long stepRate = vertexBuffer.stepRate();
                 MTLVertexBufferLayoutDescriptor layout = vertexDesc.layouts().objectAtIndexedSubscript(metalSlot);
                 layout.setStride(vertexBuffer.stride());
-                layout.setStepFunction(stepRate > 0 ? MTLVertexStepFunction.PerInstance : MTLVertexStepFunction.PerVertex);
-                layout.setStepRate(stepRate > 0 ? stepRate : 1);
+                if (stepRate == CONSTANT_VERTEX_STEP_RATE) {
+                    layout.setStepFunction(MTLVertexStepFunction.Constant);
+                    layout.setStepRate(0);
+                } else {
+                    layout.setStepFunction(stepRate > 0 ? MTLVertexStepFunction.PerInstance : MTLVertexStepFunction.PerVertex);
+                    layout.setStepRate(stepRate > 0 ? stepRate : 1);
+                }
             }
 
             for (BackendRenderPipeline.CreateInfo.AttribBinding binding : info.attribBindings()) {
@@ -314,15 +327,18 @@ final class MetalCompiledRenderPipeline implements BackendRenderPipeline {
 
     @Override
     public void close() {
+        if (this.closed) {
+            return;
+        }
         this.closed = true;
         for (MTLRenderPipelineState pipeline : this.pipelinesByLayout.values()) {
             if (pipeline != null) {
-                pipeline.release();
+                this.device.queueResourceRelease(pipeline);
             }
         }
         this.pipelinesByLayout.clear();
         if (this.descriptor != null) {
-            this.descriptor.release();
+            this.device.queueResourceRelease(this.descriptor);
         }
     }
 }

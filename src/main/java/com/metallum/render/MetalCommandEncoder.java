@@ -31,7 +31,7 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 
 @Environment(EnvType.CLIENT)
-final class MetalCommandEncoder implements CommandEncoderBackend {
+public final class MetalCommandEncoder implements CommandEncoderBackend {
     public static final int MAX_SUBMITS_IN_FLIGHT = 3;
     private final MetalDevice device;
     private long currentSubmitIndex = MAX_SUBMITS_IN_FLIGHT;
@@ -80,7 +80,7 @@ final class MetalCommandEncoder implements CommandEncoderBackend {
         return commandBuffer;
     }
 
-    MTLBlitCommandEncoder blitCommandEncoder() {
+    public MTLBlitCommandEncoder blitCommandEncoder() {
         endEncoder();
         MTLCommandBuffer buffer = commandBuffer();
         MTLBlitCommandEncoder encoder;
@@ -93,7 +93,19 @@ final class MetalCommandEncoder implements CommandEncoderBackend {
         return encoder;
     }
 
-    void endEncoder() {
+    public MTLComputeCommandEncoder computeCommandEncoder() {
+        endEncoder();
+        MTLComputeCommandEncoder encoder;
+        try (AutoreleasePool _ = AutoreleasePool.push()) {
+            encoder = MetalUtilities.nonNil(commandBuffer().computeCommandEncoder(), "computeCommandEncoder");
+            encoder.retain();
+        }
+        encoder.waitForFence(fence);
+        currentEncoder = encoder;
+        return encoder;
+    }
+
+    public void endEncoder() {
         if (currentEncoder != null) {
             if (currentEncoder instanceof MTLRenderCommandEncoder renderEncoder) {
                 renderEncoder.updateFence(fence, MTLRenderStages.Vertex | MTLRenderStages.Fragment);
@@ -102,6 +114,8 @@ final class MetalCommandEncoder implements CommandEncoderBackend {
                 }
             } else if (currentEncoder instanceof MTLBlitCommandEncoder blitEncoder) {
                 blitEncoder.updateFence(fence);
+            } else if (currentEncoder instanceof MTLComputeCommandEncoder computeEncoder) {
+                computeEncoder.updateFence(fence);
             }
             currentEncoder.endEncoding();
             currentEncoder.release();
@@ -146,7 +160,7 @@ final class MetalCommandEncoder implements CommandEncoderBackend {
         destroyQueue.rotate();
     }
 
-    MTLRenderCommandEncoder renderCommandEncoder(
+    public MTLRenderCommandEncoder renderCommandEncoder(
             final MTLTexture[] colorAttachments,
             final MTLPixelFormat[] colorFormats,
             @Nullable final MTLTexture depthAttachment,
@@ -273,7 +287,17 @@ final class MetalCommandEncoder implements CommandEncoderBackend {
 
         RenderPass.RenderArea renderArea = descriptor.renderArea();
         RenderPassDescriptor.Attachment<OptionalDouble> depthAttachment = descriptor.depthAttachment();
-        boolean fullArea = renderArea.fillsTexture(colorAttachments.isEmpty() ? depthAttachment.textureView() : colorAttachments.getFirst().textureView());
+        GpuTextureView target = null;
+        for (var attachment : colorAttachments) {
+            if (attachment != null) {
+                target = attachment.textureView();
+                break;
+            }
+        }
+        if (target == null && depthAttachment != null) {
+            target = depthAttachment.textureView();
+        }
+        boolean fullArea = renderArea.fillsTexture(java.util.Objects.requireNonNull(target, "No render attachments"));
 
         GpuTextureView[] colorTextures = new GpuTextureView[colorAttachments.size()];
         Vector4fc[] colorClears = null;
@@ -617,7 +641,7 @@ final class MetalCommandEncoder implements CommandEncoderBackend {
         return new MetalFence(this, currentSubmitIndex);
     }
 
-    void queueForDestroy(final Runnable destroyAction) {
+    public void queueForDestroy(final Runnable destroyAction) {
         destroyQueue.add(destroyAction);
     }
 
@@ -694,7 +718,7 @@ final class MetalCommandEncoder implements CommandEncoderBackend {
         texture.markContentsDirty();
     }
 
-    void flushPendingClear(final MetalGpuTexture texture) {
+    public void flushPendingClear(final MetalGpuTexture texture) {
         Vector4fc colorClear = pendingColorClears.remove(texture);
         Double depthClear = pendingDepthClears.remove(texture);
         if (colorClear == null && depthClear == null) {

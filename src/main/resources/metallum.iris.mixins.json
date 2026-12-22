@@ -1,0 +1,21 @@
+{
+  "required": true,
+  "package": "com.metallum.compat.iris.mixin",
+  "plugin": "com.metallum.compat.iris.IrisMixinConfigPlugin",
+  "compatibilityLevel": "JAVA_25",
+  "mixins": [
+  ],
+  "client": [
+    "GraphicsBackendMixin",
+    "IrisMixin",
+    "IrisRenderSystemMixin",
+    "TransformPatcherMixin",
+    "DrawUniformsMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  },
+  "overwrites": {
+    "requireAnnotations": true
+  }
+}

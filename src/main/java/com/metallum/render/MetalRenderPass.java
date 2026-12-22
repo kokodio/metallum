@@ -31,27 +31,29 @@ import java.nio.ByteBuffer;
 import java.util.function.Supplier;
 
 @Environment(EnvType.CLIENT)
-final class MetalRenderPass implements RenderPassBackend {
+public final class MetalRenderPass implements RenderPassBackend {
     static final boolean VALIDATION = SharedConstants.IS_RUNNING_IN_IDE;
     static final int MAX_VERTEX_BUFFERS = RenderPass.MAX_VERTEX_BUFFERS;
     private final MetalDevice device;
     private final MetalCommandEncoder commandEncoder;
     @Nullable
     private final String label;
-    private final GpuTextureView targetView;
-    private final MTLTexture[] colorAttachments;
-    private final MTLPixelFormat[] colorFormats;
-    private final int layout;
+    private GpuTextureView targetView;
+    private MTLTexture[] colorAttachments;
+    private MTLPixelFormat[] colorFormats;
+    private int layout;
     @Nullable
-    private final GpuTextureView depthTexture;
-    private final RenderPass.RenderArea renderArea;
-    private final boolean fullArea;
+    private GpuTextureView depthTexture;
+    private RenderPass.RenderArea renderArea;
+    private boolean fullArea;
     @Nullable
     private Vector4fc[] clearColors;
     @Nullable
     private Double clearDepth;
     private final ScissorState scissorState = new ScissorState();
     private final GpuBufferSlice[] vertexBuffers = new GpuBufferSlice[MAX_VERTEX_BUFFERS];
+    @Nullable
+    private GpuBufferSlice constantVertexBuffer;
     private final ResourceBindings bindings = new ResourceBindings();
     @Nullable
     private MemorySegment pushConstantData;
@@ -66,6 +68,7 @@ final class MetalRenderPass implements RenderPassBackend {
     private boolean vertexBuffersDirty = true;
     private boolean pipelineDirty = true;
     private boolean pushConstantsDirty;
+    private MTLViewport customViewport;
 
     MetalRenderPass(
             final MetalDevice device,
@@ -80,7 +83,45 @@ final class MetalRenderPass implements RenderPassBackend {
         this.device = device;
         this.commandEncoder = encoder;
         this.label = device.useLabels() ? label.get() : null;
-        this.targetView = colorTextures.length != 0 ? colorTextures[0] : depthTexture;
+        configureAttachments(colorTextures, depthTexture, renderArea);
+        this.clearColors = clearColors;
+        this.clearDepth = clearDepth;
+    }
+
+    public void setAttachments(GpuTextureView[] colors, GpuTextureView depth, RenderPass.RenderArea area) {
+        materializePendingClear();
+        commandEncoder.endEncoder();
+        for (GpuTextureView view : colors) {
+            if (view != null) {
+                var texture = (MetalGpuTexture) view.texture();
+                commandEncoder.flushPendingClear(texture);
+                texture.markContentsDirty();
+            }
+        }
+        if (depth != null) {
+            var texture = (MetalGpuTexture) depth.texture();
+            commandEncoder.flushPendingClear(texture);
+            texture.markContentsDirty();
+        }
+        configureAttachments(colors, depth, area);
+        invalidateEncoderState();
+    }
+
+    public void setViewport(int x, int y, int width, int height) {
+        this.customViewport = new MTLViewport(x, y, width, height, 0, 1);
+    }
+
+    private void configureAttachments(GpuTextureView[] colorTextures, GpuTextureView depthTexture, RenderPass.RenderArea renderArea) {
+        this.targetView = depthTexture;
+        for (var view : colorTextures) {
+            if (view != null) {
+                this.targetView = view;
+                break;
+            }
+        }
+        if (this.targetView == null) {
+            throw new IllegalArgumentException("No Metal render attachments");
+        }
         this.colorAttachments = new MTLTexture[colorTextures.length];
         this.colorFormats = new MTLPixelFormat[colorTextures.length];
         int layout = depthTexture == null ? 0 : MetalCompiledRenderPipeline.LAYOUT_DEPTH;
@@ -96,8 +137,6 @@ final class MetalRenderPass implements RenderPassBackend {
         this.depthTexture = depthTexture;
         this.renderArea = renderArea;
         this.fullArea = renderArea.fillsTexture(this.targetView);
-        this.clearColors = clearColors;
-        this.clearDepth = clearDepth;
     }
 
     //todo
@@ -127,6 +166,9 @@ final class MetalRenderPass implements RenderPassBackend {
         if (this.compiledPipeline != compiled) {
             this.compiledPipeline = compiled;
             bindings.reset();
+            constantVertexBuffer = null;
+            pushConstantLength = 0;
+            pushConstantData = null;
             vertexBuffersDirty = true;
             pipelineDirty = true;
         }
@@ -142,8 +184,8 @@ final class MetalRenderPass implements RenderPassBackend {
 
     @Override
     public void pushConstants(final @NonNull ByteBuffer value) {
-        if (pushConstantData == null) {
-            pushConstantData = Arena.ofAuto().allocate(128);
+        if (pushConstantData == null || pushConstantData.byteSize() < value.remaining()) {
+            pushConstantData = Arena.ofAuto().allocate(Math.max(128, value.remaining()));
         }
         pushConstantLength = value.remaining();
         MemorySegment.copy(MemorySegment.ofBuffer(value), 0L, pushConstantData, 0L, pushConstantLength);
@@ -180,6 +222,13 @@ final class MetalRenderPass implements RenderPassBackend {
 
         if (!sameSlice(vertexBuffers[slot], vertexBuffer)) {
             vertexBuffers[slot] = vertexBuffer;
+            vertexBuffersDirty = true;
+        }
+    }
+
+    public void setConstantVertexBuffer(final GpuBufferSlice zeroBuffer) {
+        if (!sameSlice(constantVertexBuffer, zeroBuffer)) {
+            constantVertexBuffer = zeroBuffer;
             vertexBuffersDirty = true;
         }
     }
@@ -363,6 +412,9 @@ final class MetalRenderPass implements RenderPassBackend {
         );
         clearColors = null;
         clearDepth = null;
+        if (customViewport != null) {
+            encoder.setViewport(customViewport);
+        }
         return encoder;
     }
 
@@ -375,10 +427,15 @@ final class MetalRenderPass implements RenderPassBackend {
 
     private void pushVertexBuffers(final MTLRenderCommandEncoder enc) {
         int firstSlot = compiledPipeline.firstAvailableVertexBufferSlot();
-        int count = compiledPipeline.vertexBufferCount();
-        for (int slot = 0; slot < count; slot++) {
-            GpuBufferSlice vertexBuffer = vertexBuffers[slot];
+        for (var layout : compiledPipeline.vertexBuffers()) {
+            int slot = layout.bufferSlot();
+            // Constant inputs may use a sparse slot beyond the regular vertex-buffer range.
+            boolean constant = layout.stepRate() == MetalCompiledRenderPipeline.CONSTANT_VERTEX_STEP_RATE;
+            GpuBufferSlice vertexBuffer = constant ? constantVertexBuffer : vertexBuffers[slot];
             if (vertexBuffer == null) {
+                if (constant) {
+                    throw new IllegalStateException("Missing constant vertex buffer");
+                }
                 continue;
             }
             if (VALIDATION && vertexBuffer.buffer().isClosed()) {
@@ -601,6 +658,11 @@ final class MetalRenderPass implements RenderPassBackend {
             final MTLRenderCommandEncoder enc,
             final MetalCompiledRenderPipeline.ResourceBinding binding
     ) {
+        MTLTexture nativeTexture = bindings.nativeTexture(binding.bindingIndex());
+        if (nativeTexture != null) {
+            bindTexture(enc, nativeTexture, binding.metalIndex(), binding.stageMask());
+            return;
+        }
         if (binding.kind() == MetalCompiledRenderPipeline.ResourceKind.SAMPLED_IMAGE) {
             TextureViewAndSampler textureBinding = bindings.texture(binding.name(), binding.bindingIndex());
 

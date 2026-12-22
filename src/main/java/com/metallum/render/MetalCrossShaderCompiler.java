@@ -26,10 +26,12 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 @Environment(EnvType.CLIENT)
-final class MetalCrossShaderCompiler {
+public final class MetalCrossShaderCompiler {
     private static final int MSL_VERSION_4_0 = 0x040000;
     private static final int[] RESOURCE_TYPES = {
             Spvc.SPVC_RESOURCE_TYPE_UNIFORM_BUFFER,
+            Spvc.SPVC_RESOURCE_TYPE_STORAGE_BUFFER,
+            Spvc.SPVC_RESOURCE_TYPE_STORAGE_IMAGE,
             Spvc.SPVC_RESOURCE_TYPE_SAMPLED_IMAGE,
             Spvc.SPVC_RESOURCE_TYPE_SEPARATE_IMAGE,
             Spvc.SPVC_RESOURCE_TYPE_SEPARATE_SAMPLERS
@@ -40,7 +42,7 @@ final class MetalCrossShaderCompiler {
     private MetalCrossShaderCompiler() {
     }
 
-    record Compiled(
+    public record Compiled(
             String vertexSource,
             String fragmentSource,
             String vertexEntryPoint,
@@ -64,12 +66,16 @@ final class MetalCrossShaderCompiler {
             throw new ShaderCompileException("Pipeline " + info.name() + " requires both a vertex and a fragment shader");
         }
 
+        return compile(info, vertexSpirv.spv(), fragmentSpirv.spv());
+    }
+
+    public static Compiled compile(BackendRenderPipeline.CreateInfo info, ByteBuffer vertexSpirv, ByteBuffer fragmentSpirv) throws ShaderCompileException {
         List<UniformDescription> uniforms = info.uniforms();
         MetalIndices metalIndices = MetalIndices.of(uniforms);
 
-        MslShader vertexMsl = spirvToMsl(vertexSpirv.spv(), metalIndices, vertexAttributeFormats(info), true);
+        MslShader vertexMsl = spirvToMsl(vertexSpirv, metalIndices, vertexAttributeFormats(info), true);
         boolean enableFragDepth = info.depthStencilState() != null;
-        MslShader fragmentMsl = spirvToMsl(fragmentSpirv.spv(), metalIndices, Map.of(), enableFragDepth);
+        MslShader fragmentMsl = spirvToMsl(fragmentSpirv, metalIndices, Map.of(), enableFragDepth);
 
         String vertexEntryPoint = extractEntryPoint(vertexMsl.source(), VERTEX_ENTRY_PATTERN, "main0");
         String fragmentEntryPoint = extractEntryPoint(fragmentMsl.source(), FRAGMENT_ENTRY_PATTERN, "main0");
@@ -192,7 +198,7 @@ final class MetalCrossShaderCompiler {
         }
     }
 
-    private static MslShader spirvToMsl(
+    public static MslShader spirvToMsl(
             final ByteBuffer spirvBytes,
             final MetalIndices metalIndices,
             final Map<Integer, GpuFormat> attributeFormats,
@@ -312,8 +318,8 @@ final class MetalCrossShaderCompiler {
         }
     }
 
-    private record MetalIndices(int[] byBinding, int pushConstants) {
-        static MetalIndices of(final List<UniformDescription> uniforms) {
+    public record MetalIndices(int[] byBinding, int pushConstants) {
+        public static MetalIndices of(final List<UniformDescription> uniforms) {
             int[] byBinding = new int[uniforms.size()];
             int buffers = 0;
             int textures = 0;
@@ -324,7 +330,7 @@ final class MetalCrossShaderCompiler {
         }
     }
 
-    record MslShader(String source, boolean hasPushConstants, Set<String> activeResources) {
+    public record MslShader(String source, boolean hasPushConstants, Set<String> activeResources) {
     }
 
     private static Set<String> collectActiveResourceNames(final MemoryStack stack, final long compiler, final long activeSet) throws ShaderCompileException {
