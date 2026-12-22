@@ -27,7 +27,7 @@ import java.util.Map;
 import static java.lang.foreign.ValueLayout.JAVA_FLOAT;
 
 @Environment(EnvType.CLIENT)
-final class MetalUtilities {
+public final class MetalUtilities {
     private static final String PRESENT_MSL = """
             #include <metal_stdlib>
             using namespace metal;
@@ -367,7 +367,7 @@ final class MetalUtilities {
     }
 
     @Nullable
-    static MTLTexture newBufferTextureView(
+    public static MTLTexture newBufferTextureView(
             final MTLDevice device,
             final MTLBuffer buffer,
             final MTLStorageMode storageMode,
@@ -416,7 +416,7 @@ final class MetalUtilities {
         return names;
     }
 
-    static <T> T nonNil(@Nullable final T object, final String selector) {
+    public static <T> T nonNil(@Nullable final T object, final String selector) {
         if (object == null) {
             throw new IllegalStateException(selector + " returned nil");
         }
@@ -434,7 +434,7 @@ final class MetalUtilities {
     }
 
     @Nullable
-    static MTLRenderPipelineState newRenderPipelineState(final MTLDevice device, final MTLRenderPipelineDescriptor descriptor) {
+    public static MTLRenderPipelineState newRenderPipelineState(final MTLDevice device, final MTLRenderPipelineDescriptor descriptor) {
         try (AutoreleasePool _ = AutoreleasePool.push()) {
             return device.newRenderPipelineState(descriptor);
         } catch (NSErrorException exception) {

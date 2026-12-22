@@ -17,7 +17,9 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
 @Environment(EnvType.CLIENT)
-class MetalGpuBuffer extends BaseGpuBuffer {
+public class MetalGpuBuffer extends BaseGpuBuffer {
+    public static final int USAGE_SHADER_STORAGE = 1 << 20;
+
     private final MetalDevice device;
     private final boolean cpuAccessible;
     private final boolean dynamic;
@@ -86,7 +88,7 @@ class MetalGpuBuffer extends BaseGpuBuffer {
                 .order(this.storage.order());
     }
 
-    MTLBuffer metalBuffer() {
+    public MTLBuffer metalBuffer() {
         if (this.nativeBuffer == null) {
             throw new IllegalStateException("Native Metal buffer is closed");
         }
@@ -105,7 +107,7 @@ class MetalGpuBuffer extends BaseGpuBuffer {
         this.sliceStorage(offset, data.remaining()).put(data.duplicate());
     }
 
-    long allocationSize() {
+    public long allocationSize() {
         return this.allocationSize;
     }
 
@@ -113,7 +115,7 @@ class MetalGpuBuffer extends BaseGpuBuffer {
         return this.resourceOptions;
     }
 
-    MTLStorageMode storageMode() {
+    public MTLStorageMode storageMode() {
         return this.storageMode;
     }
 

@@ -14,6 +14,7 @@ final class ResourceBindings {
 
     private final GpuBufferSlice[] slices = new GpuBufferSlice[MAX_BINDINGS];
     private final TextureViewAndSampler[] textures = new TextureViewAndSampler[MAX_BINDINGS];
+    private final io.github.kokodio.metaljvm.metal.MTLTexture[] nativeTextures = new io.github.kokodio.metaljvm.metal.MTLTexture[MAX_BINDINGS];
     private long dirtyMask;
 
     void set(final int index, @Nullable final Object value) {
@@ -22,9 +23,11 @@ final class ResourceBindings {
         }
         this.slices[index] = null;
         this.textures[index] = null;
+        this.nativeTextures[index] = null;
         switch (value) {
             case null -> {
             }
+            case io.github.kokodio.metaljvm.metal.MTLTexture texture -> this.nativeTextures[index] = texture;
             case GpuBufferSlice slice -> this.slices[index] = slice;
             case TextureViewAndSampler texture -> this.textures[index] = texture;
             default -> throw new IllegalArgumentException("Unsupported uniform value: " + value.getClass().getSimpleName());
@@ -35,6 +38,7 @@ final class ResourceBindings {
     void reset() {
         Arrays.fill(this.slices, null);
         Arrays.fill(this.textures, null);
+        Arrays.fill(this.nativeTextures, null);
     }
 
     void markDirty(final long mask) {
@@ -51,6 +55,10 @@ final class ResourceBindings {
 
     void clearDirty() {
         this.dirtyMask = 0L;
+    }
+
+    io.github.kokodio.metaljvm.metal.MTLTexture nativeTexture(int index) {
+        return this.nativeTextures[index];
     }
 
     GpuBufferSlice slice(final String name, final int index) {
