@@ -10,7 +10,7 @@ import org.jspecify.annotations.Nullable;
 
 
 @Environment(EnvType.CLIENT)
-final class MetalGpuTextureView extends BaseGpuTextureView {
+public final class MetalGpuTextureView extends BaseGpuTextureView {
     private boolean closed;
     @Nullable
     private MTLTexture metalTexture;
@@ -20,7 +20,7 @@ final class MetalGpuTextureView extends BaseGpuTextureView {
         ((MetalGpuTexture) texture).addView();
     }
 
-    MTLTexture metalTexture() {
+    public MTLTexture metalTexture() {
         if (this.metalTexture == null) {
             MetalGpuTexture texture = (MetalGpuTexture) this.texture();
             if (this.baseMipLevel() == 0 && this.mipLevels() >= texture.getMipLevels()) {

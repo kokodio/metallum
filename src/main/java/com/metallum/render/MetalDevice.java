@@ -34,7 +34,7 @@ import java.util.function.Supplier;
 import java.util.function.BooleanSupplier;
 
 @Environment(EnvType.CLIENT)
-final class MetalDevice implements GpuDeviceBackend {
+public final class MetalDevice implements GpuDeviceBackend {
     private final MTLDevice metalDevice;
     private final GpuDebugOptions debugOptions;
     private final MetalCommandEncoder commandEncoder;
@@ -185,11 +185,11 @@ final class MetalDevice implements GpuDeviceBackend {
         return this.deviceInfo;
     }
 
-    MTLDevice metalDevice() {
+    public MTLDevice metalDevice() {
         return this.metalDevice;
     }
 
-    MTLDepthStencilState depthStencilState(final MTLCompareFunction compareFunction, final boolean writeDepth) {
+    public MTLDepthStencilState depthStencilState(final MTLCompareFunction compareFunction, final boolean writeDepth) {
         long key = (compareFunction.value << 1) | (writeDepth ? 1L : 0L);
         MTLDepthStencilState cached = depthStencilStates.get(key);
         if (cached != null) {
@@ -208,12 +208,12 @@ final class MetalDevice implements GpuDeviceBackend {
         this.commandEncoder.waitForSubmittedGpuWork();
     }
 
-    void queueResourceRelease(final NSObject object) {
+    public void queueResourceRelease(final NSObject object) {
         this.commandEncoder.queueForDestroy(object::release);
     }
 
     @Nullable
-    synchronized MTLFunction getOrCompileFunction(final String msl, final String entryPoint, final String name) {
+    public synchronized MTLFunction getOrCompileFunction(final String msl, final String entryPoint, final String name) {
         return this.functionCache.computeIfAbsent(new MslFunctionKey(msl, entryPoint), key -> this.compileFunction(key, name));
     }
 

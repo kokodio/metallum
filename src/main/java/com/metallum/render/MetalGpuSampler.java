@@ -13,7 +13,7 @@ import org.jspecify.annotations.NonNull;
 import java.util.OptionalDouble;
 
 @Environment(EnvType.CLIENT)
-final class MetalGpuSampler implements GpuSampler {
+public final class MetalGpuSampler implements GpuSampler {
     private final MetalDevice device;
     private final MTLSamplerState metalSampler;
     private final AddressMode addressModeU;
@@ -33,13 +33,22 @@ final class MetalGpuSampler implements GpuSampler {
             final int maxAnisotropy,
             final OptionalDouble maxLod
     ) {
+        this(device, addressModeU, addressModeV, minFilter, magFilter, maxAnisotropy, maxLod,
+                toMtlMipFilter(maxLod), io.github.kokodio.metaljvm.metal.MTLCompareFunction.Never);
+    }
+
+    public MetalGpuSampler(MetalDevice device, AddressMode addressModeU, AddressMode addressModeV,
+                    FilterMode minFilter, FilterMode magFilter, int maxAnisotropy, OptionalDouble maxLod,
+                    MTLSamplerMipFilter mipFilter, io.github.kokodio.metaljvm.metal.MTLCompareFunction compare) {
         this.device = device;
         MTLSamplerDescriptor descriptor = MTLSamplerDescriptor.alloc().init();
         descriptor.setMinFilter(MetalConversions.minMagFilter(minFilter));
         descriptor.setMagFilter(MetalConversions.minMagFilter(magFilter));
-        descriptor.setMipFilter(toMtlMipFilter(maxLod));
+        descriptor.setMipFilter(mipFilter);
+        descriptor.setCompareFunction(compare);
         descriptor.setSAddressMode(MetalConversions.addressMode(addressModeU));
         descriptor.setTAddressMode(MetalConversions.addressMode(addressModeV));
+        descriptor.setRAddressMode(MetalConversions.addressMode(addressModeV));
         descriptor.setMaxAnisotropy(Math.max(1, maxAnisotropy));
         descriptor.setLodMinClamp(0.0f);
         double lodMaxClamp = toMtlMaxLodClamp(maxLod);
@@ -98,7 +107,7 @@ final class MetalGpuSampler implements GpuSampler {
         return this.closed;
     }
 
-    MTLSamplerState metalSampler() {
+    public MTLSamplerState metalSampler() {
         return this.metalSampler;
     }
 

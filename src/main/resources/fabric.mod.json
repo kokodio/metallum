@@ -25,6 +25,7 @@
   "mixins": [
     "metallum.mixins.json",
     "metallum.sodium.mixins.json",
+    "metallum.iris.mixins.json",
     "metallum.distanthorizons.mixins.json",
     "metallum.shine.mixins.json"
   ],

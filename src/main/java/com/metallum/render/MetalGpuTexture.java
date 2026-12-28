@@ -11,7 +11,8 @@ import org.jspecify.annotations.Nullable;
 
 
 @Environment(EnvType.CLIENT)
-final class MetalGpuTexture extends BaseGpuTexture {
+public final class MetalGpuTexture extends BaseGpuTexture {
+    public static final int USAGE_SHADER_WRITE = 1 << 20;
 
     private final MetalDevice device;
     private final MTLPixelFormat mtlPixelFormat;
@@ -87,12 +88,12 @@ final class MetalGpuTexture extends BaseGpuTexture {
                 && (depth == null || depth.equals(this.materializedDepthClear));
     }
 
-    void markContentsDirty() {
+    public void markContentsDirty() {
         this.materializedColorClear = null;
         this.materializedDepthClear = null;
     }
 
-    MTLTexture metalTexture() {
+    public MTLTexture metalTexture() {
         if (this.metalTexture == null) {
             throw new IllegalStateException("Native Metal texture is closed");
         }
@@ -127,7 +128,7 @@ final class MetalGpuTexture extends BaseGpuTexture {
         }
     }
 
-    MTLPixelFormat mtlPixelFormat() {
+    public MTLPixelFormat mtlPixelFormat() {
         return this.mtlPixelFormat;
     }
 
@@ -153,6 +154,9 @@ final class MetalGpuTexture extends BaseGpuTexture {
         if ((usage & GpuTexture.USAGE_RENDER_ATTACHMENT) != 0) {
             result |= MTLTextureUsage.RenderTarget;
             result |= MTLTextureUsage.ShaderRead;
+        }
+        if ((usage & USAGE_SHADER_WRITE) != 0) {
+            result |= MTLTextureUsage.ShaderWrite | MTLTextureUsage.ShaderRead;
         }
         return result == 0L ? MTLTextureUsage.ShaderRead : result;
     }
