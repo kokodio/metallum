@@ -8,6 +8,7 @@ Compatible with Sodium.
 vibecoded as hell
 
 ## Requirements
-- macOS
-- Apple Silicon (M1 or newer)
 
+- macOS ARM - M1 or newer
+- iOS ARM - A9 or newer
+- MacOS x86 - Metal 3
